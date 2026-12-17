@@ -1,0 +1,6 @@
+{
+  "name": "NetPlan Studio",
+  "description": "Aplikasi network project planning dan editor modifikasi denah gedung dari gambar sketsa kasar atau kanvas interaktif.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
