@@ -253,32 +253,115 @@ async function startServer() {
         `Pastikan dinding orthogonal (tegak lurus 90°) dan simetris sesuai proporsi sketsa.`,
       ].join(" ");
 
-      const interaction = await ai.interactions.create({
-        model: "gemini-4-hydrogen",
-        input: [
-          {
-            type: "image",
-            mime_type: mimeType,
-            data: base64Data,
-          },
-          {
-            type: "text",
-            text: prompt,
-          },
-        ],
-        system_instruction:
-          "You are a precision CAD floorplan vectorization engine for IT network infrastructure planning. Return clean, orthogonal, well-proportioned geometry in meters.",
-        store: false,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: FLOORPLAN_SCHEMA,
+      const inputBlocks = [
+        {
+          type: "image" as const,
+          mime_type: mimeType,
+          data: base64Data,
         },
-      });
+        {
+          type: "text" as const,
+          text: prompt,
+        },
+      ];
 
-      const rawJson = interaction.output_text?.trim();
+      const systemInstruction =
+        "You are a precision CAD floorplan vectorization engine for IT network infrastructure planning. Return clean, orthogonal, well-proportioned geometry in meters.";
+
+      const extractErrorInfo = (err: unknown): { status: number; message: string; retryable: boolean } => {
+        const rawObj = (typeof err === "object" && err !== null ? err : {}) as Record<string, unknown>;
+        const dataObj = (typeof rawObj["data$"] === "object" && rawObj["data$"] !== null
+          ? rawObj["data$"]
+          : {}) as Record<string, unknown>;
+        const nestedErr = (typeof dataObj["error"] === "object" && dataObj["error"] !== null
+          ? dataObj["error"]
+          : typeof rawObj["error"] === "object" && rawObj["error"] !== null
+            ? rawObj["error"]
+            : {}) as Record<string, unknown>;
+
+        const rawMsg =
+          (typeof nestedErr["message"] === "string" && nestedErr["message"]) ||
+          (err instanceof Error && err.message) ||
+          "Gagal menganalisis sketsa.";
+
+        const codeNum =
+          Number(nestedErr["code"]) ||
+          Number(rawObj["statusCode"]) ||
+          Number(rawObj["status"]) ||
+          (/^\s*(400|401|403|404|429|500|502|503|504)\b/.exec(rawMsg)?.[1]
+            ? Number(/^\s*(400|401|403|404|429|500|502|503|504)\b/.exec(rawMsg)?.[1])
+            : 502);
+
+        const retryable =
+          codeNum === 429 ||
+          codeNum === 500 ||
+          codeNum === 502 ||
+          codeNum === 503 ||
+          codeNum === 504 ||
+          /high demand|UNAVAILABLE|RESOURCE_EXHAUSTED|temporarily/i.test(rawMsg);
+
+        return { status: codeNum, message: rawMsg, retryable };
+      };
+
+      const attempts: Array<{ model: string; thinkingLevel: "low" | "minimal"; delayMs: number }> = [
+        { model: "gemini-4-hydrogen", thinkingLevel: "low", delayMs: 0 },
+        { model: "gemini-4-hydrogen", thinkingLevel: "low", delayMs: 1200 },
+        { model: "gemini-3.5-flash-lite", thinkingLevel: "minimal", delayMs: 1500 },
+      ];
+
+      let rawJson: string | undefined;
+      let lastErrInfo: { status: number; message: string; retryable: boolean } | null = null;
+
+      for (const attempt of attempts) {
+        if (attempt.delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, attempt.delayMs));
+        }
+        try {
+          const interaction = await ai.interactions.create({
+            model: attempt.model,
+            input: inputBlocks,
+            system_instruction: systemInstruction,
+            generation_config: {
+              thinking_level: attempt.thinkingLevel,
+            },
+            store: false,
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: FLOORPLAN_SCHEMA,
+            },
+          });
+          rawJson = interaction.output_text?.trim();
+          if (rawJson) break;
+        } catch (err) {
+          lastErrInfo = extractErrorInfo(err);
+          console.warn(
+            `Sketch analysis attempt (${attempt.model}) failed [${lastErrInfo.status}]: ${lastErrInfo.message}`
+          );
+          if (!lastErrInfo.retryable) {
+            break;
+          }
+        }
+      }
+
       if (!rawJson) {
-        res.status(502).json({ error: "Model tidak mengembalikan struktur denah." });
+        const status = lastErrInfo?.status || 502;
+        const msg = lastErrInfo?.message || "Model tidak mengembalikan struktur denah.";
+        if (status === 403 || /PERMISSION_DENIED|API_KEY_INVALID/i.test(msg)) {
+          res.status(status).json({
+            error:
+              "API key Gemini tidak valid atau tidak memiliki izin. Silakan periksa GEMINI_API_KEY di panel Settings > Secrets.",
+          });
+          return;
+        }
+        if (status === 429 || status === 503) {
+          res.status(status).json({
+            error:
+              "Layanan AI sedang mengalami lonjakan permintaan sementara. Silakan tunggu beberapa detik lalu coba lagi, atau gunakan tombol Auto-Tempatkan AP di bawah.",
+          });
+          return;
+        }
+        res.status(status >= 400 && status < 600 ? status : 502).json({ error: msg });
         return;
       }
 
@@ -286,7 +369,7 @@ async function startServer() {
       res.json(parsed);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Gagal menganalisis sketsa.";
-      console.error("Sketch analysis error:", err);
+      console.warn("Sketch analysis unexpected error:", message);
       res.status(500).json({ error: message });
     }
   });

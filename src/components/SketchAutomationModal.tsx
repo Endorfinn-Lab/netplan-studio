@@ -92,9 +92,15 @@ export const SketchAutomationModal: React.FC<SketchAutomationModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as AnalyzedSketchPayload & { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal memproses foto sketsa.');
+      const rawText = await res.text();
+      let data: (AnalyzedSketchPayload & { error?: string }) | null = null;
+      try {
+        data = JSON.parse(rawText) as AnalyzedSketchPayload & { error?: string };
+      } catch {
+        data = null;
+      }
+      if (!res.ok || !data) {
+        throw new Error(data?.error || 'Gagal memproses foto sketsa.');
       }
 
       const mapped = mapAnalyzedSketchToFloorElements(data, wifiBand);

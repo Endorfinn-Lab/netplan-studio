@@ -65,6 +65,34 @@ function loadInitialProject(): NetworkProject {
   return createDefaultProject();
 }
 
+function createBlankFloor(name: string, levelOrder: number): FloorPlan {
+  return {
+    id: `floor-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    levelOrder,
+    widthMeters: 42,
+    heightMeters: 54,
+    gridSizeMeters: 0.5,
+    walls: [],
+    rooms: [],
+    supportElements: [],
+    nodes: [],
+    cables: [],
+    dimensions: [],
+    labels: [],
+    underlay: {
+      imageUrl: null,
+      visible: true,
+      opacity: 0.7,
+      rotation: 0,
+      scale: 1,
+      offsetX: 0,
+      offsetY: 0,
+      highContrast: false,
+    },
+  };
+}
+
 const TOOL_BUTTONS: Array<{
   id: EditorTool;
   label: string;
@@ -268,31 +296,7 @@ export default function App() {
 
   const handleAddBlankFloor = () => {
     const nextNum = project.floors.length + 1;
-    const newFloor: FloorPlan = {
-      id: `floor-${Date.now()}`,
-      name: `Lantai ${nextNum}`,
-      levelOrder: nextNum,
-      widthMeters: 42,
-      heightMeters: 54,
-      gridSizeMeters: 0.5,
-      walls: [],
-      rooms: [],
-      supportElements: [],
-      nodes: [],
-      cables: [],
-      dimensions: [],
-      labels: [],
-      underlay: {
-        imageUrl: null,
-        visible: true,
-        opacity: 0.7,
-        rotation: 0,
-        scale: 1,
-        offsetX: 0,
-        offsetY: 0,
-        highContrast: false,
-      },
-    };
+    const newFloor = createBlankFloor(`Lantai ${nextNum}`, nextNum);
     updateProjectWithHistory((prev) => ({
       ...prev,
       activeFloorId: newFloor.id,
@@ -352,15 +356,32 @@ export default function App() {
   };
 
   const handleDeleteActiveFloor = () => {
-    if (project.floors.length <= 1) return;
     updateProjectWithHistory((prev) => {
       const remaining = prev.floors.filter((f) => f.id !== activeFloor.id);
+      if (remaining.length === 0) {
+        const untitledFloor = createBlankFloor('untitled', 1);
+        return {
+          ...prev,
+          activeFloorId: untitledFloor.id,
+          floors: [untitledFloor],
+        };
+      }
       return {
         ...prev,
         activeFloorId: remaining[0].id,
         floors: remaining,
       };
     });
+    setSelectedItem(null);
+  };
+
+  const handleDeleteAllFloors = () => {
+    const untitledFloor = createBlankFloor('untitled', 1);
+    updateProjectWithHistory((prev) => ({
+      ...prev,
+      activeFloorId: untitledFloor.id,
+      floors: [untitledFloor],
+    }));
     setSelectedItem(null);
   };
 
@@ -575,16 +596,22 @@ export default function App() {
                 >
                   <Copy className="w-3.5 h-3.5" />
                 </button>
-                {project.floors.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={handleDeleteActiveFloor}
-                    className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded"
-                    title="Hapus Lantai Ini"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={handleDeleteActiveFloor}
+                  className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded"
+                  title="Hapus Kanvas Ini (otomatis membuat 'untitled' jika semua terhapus)"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteAllFloors}
+                  className="px-2 py-1 text-xs text-red-600 hover:bg-red-50 rounded border border-transparent hover:border-red-200 transition-colors whitespace-nowrap"
+                  title="Hapus semua kanvas dan buat kanvas baru bernama untitled"
+                >
+                  Hapus Semua
+                </button>
               </div>
             </div>
           </div>
