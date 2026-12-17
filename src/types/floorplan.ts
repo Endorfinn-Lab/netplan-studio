@@ -1,4 +1,4 @@
-export type RuijieCategory = 'ap' | 'switch' | 'gateway';
+export type RuijieCategory = 'ap' | 'bridge' | 'switch' | 'gateway' | 'firewall';
 
 export type DeviceType = 'AP810' | 'RAP2260' | 'Switch' | 'Server';
 
@@ -16,9 +16,9 @@ export interface WallMaterialSpec {
   id: WallMaterial;
   label: string;
   description: string;
-  defaultThickness: number; // meters
-  attenuation24Db: number; // dB loss at 2.4 GHz
-  attenuation5Db: number; // dB loss at 5 GHz
+  defaultThickness: number;
+  attenuation24Db: number;
+  attenuation5Db: number;
   strokeColor: string;
   dashArray?: string;
 }
@@ -82,6 +82,103 @@ export const WALL_MATERIALS: Record<WallMaterial, WallMaterialSpec> = {
   },
 };
 
+export type SupportSymbolType =
+  | 'door'
+  | 'window'
+  | 'stairs'
+  | 'lift'
+  | 'rack'
+  | 'cctv'
+  | 'power'
+  | 'desk';
+
+export interface SupportSymbolSpec {
+  type: SupportSymbolType;
+  label: string;
+  defaultWidth: number;
+  defaultHeight: number;
+  defaultLabel: string;
+  description: string;
+}
+
+export const SUPPORT_CATALOG: Record<SupportSymbolType, SupportSymbolSpec> = {
+  door: {
+    type: 'door',
+    label: 'Pintu Ayun',
+    defaultWidth: 1.2,
+    defaultHeight: 1.2,
+    defaultLabel: 'Pintu',
+    description: 'Simbol pintu masuk / ruangan (dapat diputar)',
+  },
+  window: {
+    type: 'window',
+    label: 'Jendela',
+    defaultWidth: 2.0,
+    defaultHeight: 0.35,
+    defaultLabel: 'Jendela',
+    description: 'Bukaan jendela pada dinding luar',
+  },
+  stairs: {
+    type: 'stairs',
+    label: 'Tangga',
+    defaultWidth: 3.0,
+    defaultHeight: 4.0,
+    defaultLabel: 'Tangga',
+    description: 'Akses tangga antar lantai',
+  },
+  lift: {
+    type: 'lift',
+    label: 'Kabin Lift',
+    defaultWidth: 2.0,
+    defaultHeight: 2.2,
+    defaultLabel: 'Lift',
+    description: 'Unit lift / elevator bangunan',
+  },
+  rack: {
+    type: 'rack',
+    label: 'Rak Server / Panel',
+    defaultWidth: 1.2,
+    defaultHeight: 1.2,
+    defaultLabel: 'Rack 42U',
+    description: 'Kabinet rak server atau panel patch distribusi',
+  },
+  cctv: {
+    type: 'cctv',
+    label: 'Kamera CCTV',
+    defaultWidth: 1.0,
+    defaultHeight: 1.0,
+    defaultLabel: 'CCTV',
+    description: 'Titik kamera pengawas IP PoE',
+  },
+  power: {
+    type: 'power',
+    label: 'Titik Listrik / UPS',
+    defaultWidth: 0.9,
+    defaultHeight: 0.9,
+    defaultLabel: 'Power / UPS',
+    description: 'Sumber daya AC / stop kontak panel',
+  },
+  desk: {
+    type: 'desk',
+    label: 'Meja Resepsionis',
+    defaultWidth: 2.6,
+    defaultHeight: 1.2,
+    defaultLabel: 'Resepsionis',
+    description: 'Meja layanan depan atau workstation',
+  },
+};
+
+export interface SupportElement {
+  id: string;
+  type: SupportSymbolType;
+  x: number; // center x in meters
+  y: number; // center y in meters
+  width: number; // meters
+  height: number; // meters
+  rotation: number; // degrees
+  label?: string;
+}
+
 export interface RuijieModelSpec {
   id: string;
   series: 'Ruijie Enterprise' | 'Ruijie Reyee';
@@ -90,15 +187,15 @@ export interface RuijieModelSpec {
   name: string;
   shortLabel: string;
   wifiStandard?: string;
-  mounting: 'Ceiling' | 'Wall-Plate' | 'Outdoor' | 'Rack / Desktop';
-  defaultMountHeight: number; // meters
+  mounting: 'Ceiling' | 'Wall-Plate' | 'Outdoor' | 'Pole / Outdoor' | 'Rack / Desktop';
+  defaultMountHeight: number;
   txPower24Dbm: number;
   txPower5Dbm: number;
   gain24Dbi: number;
   gain5Dbi: number;
   ports: number;
-  poeDrawWatts: number; // consumption for APs
-  poeBudgetWatts: number; // budget provided by switch/PoE router
+  poeDrawWatts: number;
+  poeBudgetWatts: number;
   uplinkSpec: string;
   color: string;
   estimatedPriceIdr: number;
@@ -109,6 +206,7 @@ export type EditorTool =
   | 'select'
   | 'wall'
   | 'room'
+  | 'support'
   | 'ap810'
   | 'rap2260'
   | 'switch'
@@ -141,8 +239,8 @@ export interface WallElement {
   y2: number;
   material: WallMaterial;
   thickness: number;
-  attenuationDb: number; // legacy/2.4GHz loss
-  attenuation5Db: number; // 5GHz loss
+  attenuationDb: number;
+  attenuation5Db: number;
 }
 
 export interface RoomElement {
@@ -162,10 +260,10 @@ export interface NetworkNode {
   label: string;
   x: number;
   y: number;
-  mountHeightMeters: number; // Tinggi pemasangan AP (m)
+  mountHeightMeters: number;
   txPowerDbm: number;
   antennaGainDbi: number;
-  coverageRadius: number; // effective or manual radius (m)
+  coverageRadius: number;
   manualRadiusOverride?: boolean;
   ports?: number;
   poeDrawWatts?: number;
@@ -223,6 +321,7 @@ export interface FloorPlan {
   gridSizeMeters: number;
   walls: WallElement[];
   rooms: RoomElement[];
+  supportElements: SupportElement[];
   nodes: NetworkNode[];
   cables: CableLink[];
   dimensions: DimensionBar[];
@@ -264,7 +363,7 @@ export const DEVICE_CATALOG: Record<DeviceType, DeviceCatalogSpec> = {
   },
   RAP2260: {
     type: 'RAP2260',
-    title: 'Ceiling High-Density AP',
+    title: 'Ceiling / Outdoor AP',
     subtitle: 'Ruijie Reyee RG-RAP2260 AX3000',
     defaultModelId: 'RG-RAP2260',
     defaultLabel: 'RAP2260',
@@ -285,7 +384,7 @@ export const DEVICE_CATALOG: Record<DeviceType, DeviceCatalogSpec> = {
   },
   Server: {
     type: 'Server',
-    title: 'Core Gateway / Router',
+    title: 'Core Gateway / Firewall',
     subtitle: 'Ruijie Reyee RG-EG3230 Enterprise',
     defaultModelId: 'RG-EG3230',
     defaultLabel: 'Core EG3230',
@@ -297,6 +396,6 @@ export const DEVICE_CATALOG: Record<DeviceType, DeviceCatalogSpec> = {
 };
 
 export interface SelectedItemRef {
-  kind: 'wall' | 'room' | 'node' | 'cable' | 'dimension' | 'text';
+  kind: 'wall' | 'room' | 'support' | 'node' | 'cable' | 'dimension' | 'text';
   id: string;
 }

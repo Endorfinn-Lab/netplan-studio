@@ -13,21 +13,26 @@ import { RUIJIE_MODELS, getRuijieModel } from '../data/ruijieCatalog';
 import { createRuijieNode, EXAMPLE_SKETCH_ASSETS } from '../data/sampleProject';
 import type {
   CableType,
-  DeviceType,
   EditorTool,
   FloorPlan,
   RoomCategory,
   SelectedItemRef,
+  SupportSymbolType,
   WallMaterial,
   WifiBand,
 } from '../types/floorplan';
-import { WALL_MATERIALS } from '../types/floorplan';
+import { SUPPORT_CATALOG, WALL_MATERIALS } from '../types/floorplan';
 import {
   calculateCableLengthMeters,
   computeEffectiveApRadiusMeters,
   distanceBetween,
   getWallMaterialSpec,
 } from '../utils/geometry';
+import {
+  type AnalyzedSketchPayload,
+  autoPopulateNetworkFromGeometry,
+  mapAnalyzedSketchToFloorElements,
+} from '../utils/autoNetworkPlanner';
 
 interface InspectorPanelProps {
   floor: FloorPlan;
@@ -35,13 +40,16 @@ interface InspectorPanelProps {
   activeTool: EditorTool;
   wifiBand: WifiBand;
   activeWallMaterial: WallMaterial;
+  activeSupportType: SupportSymbolType;
   activeRuijieModelId: string;
   onChangeTool: (tool: EditorTool) => void;
   onChangeWallMaterial: (mat: WallMaterial) => void;
+  onChangeSupportType: (supportType: SupportSymbolType) => void;
   onChangeRuijieModel: (modelId: string) => void;
   onSelectItem: (item: SelectedItemRef | null) => void;
   onUpdateFloor: (updater: (prev: FloorPlan) => FloorPlan, recordHistory?: boolean) => void;
   onDeleteSelected: () => void;
+  onOpenAutomationModal: () => void;
 }
 
 const ROOM_CATEGORIES: Array<{ value: RoomCategory; label: string }> = [
@@ -62,12 +70,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   activeTool,
   wifiBand,
   activeWallMaterial,
+  activeSupportType,
   activeRuijieModelId,
   onChangeTool,
   onChangeWallMaterial,
+  onChangeSupportType,
   onChangeRuijieModel,
   onUpdateFloor,
   onDeleteSelected,
+  onOpenAutomationModal,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<'properties' | 'sketch'>(
@@ -162,86 +173,31 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = (await res.json()) as AnalyzedSketchPayload & { error?: string };
       if (!res.ok) {
         throw new Error(data.error || 'Gagal menganalisis sketsa.');
       }
 
-      const stamp = Date.now();
-      const brick = WALL_MATERIALS.brick;
-      const walls = (data.walls || []).map(
-        (w: { x1: number; y1: number; x2: number; y2: number; thickness?: number }, i: number) => ({
-          id: `ai-w-${stamp}-${i}`,
-          x1: Number(w.x1) || 0,
-          y1: Number(w.y1) || 0,
-          x2: Number(w.x2) || 0,
-          y2: Number(w.y2) || 0,
-          material: 'brick' as WallMaterial,
-          thickness: Number(w.thickness) || brick.defaultThickness,
-          attenuationDb: brick.attenuation24Db,
-          attenuation5Db: brick.attenuation5Db,
-        })
-      );
-
-      const rooms = (data.rooms || []).map(
-        (
-          r: { x: number; y: number; width: number; height: number; label: string; category: RoomCategory },
-          i: number
-        ) => ({
-          id: `ai-r-${stamp}-${i}`,
-          x: Number(r.x) || 0,
-          y: Number(r.y) || 0,
-          width: Math.max(1, Number(r.width) || 2),
-          height: Math.max(1, Number(r.height) || 2),
-          label: r.label || 'Ruang',
-          category: r.category || 'custom',
-        })
-      );
-
-      const modelIdMap: Record<DeviceType, string> = {
-        AP810: 'RG-AP810-L',
-        RAP2260: 'RG-RAP2260',
-        Switch: 'RG-ES226GC-P',
-        Server: 'RG-EG3230',
-      };
-
-      const nodes = (data.nodes || []).map(
-        (n: { type: DeviceType; label: string; x: number; y: number }, i: number) => {
-          const mId = modelIdMap[n.type] || 'RG-AP810-L';
-          return createRuijieNode(
-            `ai-n-${stamp}-${i}`,
-            mId,
-            Number(n.x) || 5,
-            Number(n.y) || 5,
-            n.label
-          );
-        }
-      );
-
-      const dimensions = (data.dimensions || []).map(
-        (d: { x1: number; y1: number; x2: number; y2: number; label: string }, i: number) => ({
-          id: `ai-d-${stamp}-${i}`,
-          x1: Number(d.x1) || 0,
-          y1: Number(d.y1) || 0,
-          x2: Number(d.x2) || 0,
-          y2: Number(d.y2) || 0,
-          label: d.label || '10m',
-        })
-      );
+      const mapped = mapAnalyzedSketchToFloorElements(data, wifiBand);
 
       onUpdateFloor(
         (prev) => ({
           ...prev,
-          walls: replaceExisting ? walls : [...prev.walls, ...walls],
-          rooms: replaceExisting ? rooms : [...prev.rooms, ...rooms],
-          nodes: replaceExisting ? nodes : [...prev.nodes, ...nodes],
-          dimensions: replaceExisting ? dimensions : [...prev.dimensions, ...dimensions],
+          walls: replaceExisting ? mapped.walls : [...prev.walls, ...mapped.walls],
+          rooms: replaceExisting ? mapped.rooms : [...prev.rooms, ...mapped.rooms],
+          supportElements: replaceExisting
+            ? mapped.supportElements
+            : [...(prev.supportElements || []), ...mapped.supportElements],
+          nodes: replaceExisting ? mapped.nodes : [...prev.nodes, ...mapped.nodes],
+          dimensions: replaceExisting
+            ? mapped.dimensions
+            : [...prev.dimensions, ...mapped.dimensions],
         }),
         true
       );
 
       setAiSuccessMsg(
-        `Berhasil mengekstrak ${walls.length} dinding, ${rooms.length} ruangan, dan ${nodes.length} perangkat Ruijie.`
+        `Berhasil mengekstrak ${mapped.walls.length} dinding, ${mapped.rooms.length} ruangan, ${mapped.supportElements.length} elemen, dan ${mapped.nodes.length} perangkat Ruijie.`
       );
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'Terjadi kesalahan saat analisis.');
@@ -254,6 +210,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     selectedItem?.kind === 'wall' ? floor.walls.find((w) => w.id === selectedItem.id) : null;
   const selectedRoom =
     selectedItem?.kind === 'room' ? floor.rooms.find((r) => r.id === selectedItem.id) : null;
+  const selectedSupport =
+    selectedItem?.kind === 'support'
+      ? (floor.supportElements || []).find((s) => s.id === selectedItem.id)
+      : null;
   const selectedNode =
     selectedItem?.kind === 'node' ? floor.nodes.find((n) => n.id === selectedItem.id) : null;
   const selectedCable =
@@ -265,12 +225,60 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const selectedText =
     selectedItem?.kind === 'text' ? floor.labels.find((l) => l.id === selectedItem.id) : null;
 
-  const apModels = RUIJIE_MODELS.filter((m) => m.category === 'ap');
+  const indoorApModels = RUIJIE_MODELS.filter(
+    (m) => m.category === 'ap' && (m.mounting === 'Wall-Plate' || m.deviceType === 'AP810')
+  );
+  const ceilingOutdoorApModels = RUIJIE_MODELS.filter(
+    (m) => m.category === 'ap' && m.deviceType === 'RAP2260'
+  );
+  const bridgeModels = RUIJIE_MODELS.filter((m) => m.category === 'bridge');
   const switchModels = RUIJIE_MODELS.filter((m) => m.category === 'switch');
-  const gatewayModels = RUIJIE_MODELS.filter((m) => m.category === 'gateway');
+  const gatewayModels = RUIJIE_MODELS.filter(
+    (m) => m.category === 'gateway' || m.category === 'firewall'
+  );
 
   const selectedNodeModel = selectedNode ? getRuijieModel(selectedNode.modelId) : null;
   const activeToolModel = getRuijieModel(activeRuijieModelId);
+
+  const renderRuijieOptgroups = () => (
+    <>
+      <optgroup label="Indoor &amp; Wall-Plate AP">
+        {indoorApModels.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.id} — {m.wifiStandard}
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="Ceiling, Wi-Fi 7 &amp; Outdoor AP">
+        {ceilingOutdoorApModels.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.id} — {m.wifiStandard}
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="Wireless Bridge (PtP Antar Gedung)">
+        {bridgeModels.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.id} — {m.wifiStandard}
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="Switch (Unmanaged, Smart PoE, L2/L3, Core)">
+        {switchModels.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.id} ({m.ports}P / {m.poeBudgetWatts}W)
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="Cloud Gateway, Router &amp; Firewall">
+        {gatewayModels.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.id} ({m.ports}P)
+          </option>
+        ))}
+      </optgroup>
+    </>
+  );
 
   return (
     <aside className="w-80 shrink-0 bg-white border-l border-slate-200 flex flex-col h-full overflow-hidden">
@@ -305,7 +313,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       <div className="flex-1 overflow-y-auto p-4 space-y-5">
         {tab === 'sketch' && (
           <>
-            {/* Active Drawing Defaults (Material & Ruijie Model) */}
+            {/* Active Drawing Defaults (Material, Support Element, Ruijie Model) */}
             <div className="space-y-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
               <h3 className="text-xs font-semibold text-slate-900">
                 Pengaturan Gambar &amp; Perangkat Aktif
@@ -329,7 +337,27 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
               <div>
                 <label className="block text-[11px] text-slate-600 mb-1">
-                  Tipe Ruijie Default (Siap Ditempatkan)
+                  Elemen Pendukung Default (Tool Elemen)
+                </label>
+                <select
+                  value={activeSupportType}
+                  onChange={(e) => {
+                    onChangeSupportType(e.target.value as SupportSymbolType);
+                    onChangeTool('support');
+                  }}
+                  className="w-full px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-md text-slate-800"
+                >
+                  {Object.values(SUPPORT_CATALOG).map((sup) => (
+                    <option key={sup.type} value={sup.type}>
+                      {sup.label} — {sup.defaultWidth}m × {sup.defaultHeight}m
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  Tipe Ruijie Default ({RUIJIE_MODELS.length} SKU Lengkap)
                 </label>
                 <select
                   value={activeRuijieModelId}
@@ -337,37 +365,44 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     const m = getRuijieModel(e.target.value);
                     onChangeRuijieModel(m.id);
                     if (m.category === 'switch') onChangeTool('switch');
-                    else if (m.category === 'gateway') onChangeTool('server');
-                    else if (m.deviceType === 'RAP2260') onChangeTool('rap2260');
+                    else if (m.category === 'gateway' || m.category === 'firewall') {
+                      onChangeTool('server');
+                    } else if (m.deviceType === 'RAP2260') onChangeTool('rap2260');
                     else onChangeTool('ap810');
                   }}
                   className="w-full px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-md text-slate-800"
                 >
-                  <optgroup label="Access Point (Enterprise & Reyee)">
-                    {apModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.id} — {m.wifiStandard}
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Switch PoE+ (Smart, L2, L3)">
-                    {switchModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.id} ({m.ports}P / {m.poeBudgetWatts}W)
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Cloud Gateway / Router">
-                    {gatewayModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.id} ({m.ports}P)
-                      </option>
-                    ))}
-                  </optgroup>
+                  {renderRuijieOptgroups()}
                 </select>
                 <p className="text-[11px] text-slate-500 mt-1 leading-snug">
                   {activeToolModel.notes}
                 </p>
+              </div>
+
+              <div className="pt-1 grid grid-cols-1 gap-1.5">
+                <button
+                  type="button"
+                  onClick={onOpenAutomationModal}
+                  className="w-full flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Otomasi Sketsa Foto...
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const planned = autoPopulateNetworkFromGeometry(floor, wifiBand);
+                    onUpdateFloor(
+                      (prev) => ({ ...prev, nodes: planned.nodes, cables: planned.cables }),
+                      true
+                    );
+                    setAiSuccessMsg(planned.summary);
+                  }}
+                  className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-md hover:bg-slate-100 transition-colors"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  Auto-Tempatkan AP &amp; Kabel
+                </button>
               </div>
             </div>
 
@@ -847,27 +882,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     }}
                     className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-white"
                   >
-                    <optgroup label="Access Point (Enterprise & Reyee)">
-                      {apModels.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.id} — {m.wifiStandard}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="Switch PoE+ (Smart, L2, L3)">
-                      {switchModels.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.id} ({m.ports}P / {m.poeBudgetWatts}W)
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="Cloud Gateway / Router">
-                      {gatewayModels.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.id} ({m.ports}P)
-                        </option>
-                      ))}
-                    </optgroup>
+                    {renderRuijieOptgroups()}
                   </select>
                   <div className="mt-1.5 p-2 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-600 space-y-0.5">
                     <div className="font-medium text-slate-800">{selectedNodeModel.name}</div>
@@ -1450,6 +1465,160 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     }
                     className="w-full px-2.5 py-1.5 text-sm border border-slate-200 rounded-md"
                   />
+                </div>
+              </div>
+            )}
+            {selectedSupport && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold text-slate-900">
+                    Properti Elemen Pendukung
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={onDeleteSelected}
+                    className="text-xs text-red-600 hover:text-red-700 flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Hapus
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Jenis Simbol</label>
+                  <select
+                    value={selectedSupport.type}
+                    onChange={(e) => {
+                      const nextType = e.target.value as SupportSymbolType;
+                      const spec = SUPPORT_CATALOG[nextType];
+                      onUpdateFloor(
+                        (prev) => ({
+                          ...prev,
+                          supportElements: (prev.supportElements || []).map((s) =>
+                            s.id === selectedSupport.id
+                              ? {
+                                  ...s,
+                                  type: nextType,
+                                  width: spec.defaultWidth,
+                                  height: spec.defaultHeight,
+                                  label: spec.defaultLabel,
+                                }
+                              : s
+                          ),
+                        }),
+                        true
+                      );
+                    }}
+                    className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-white"
+                  >
+                    {Object.values(SUPPORT_CATALOG).map((sup) => (
+                      <option key={sup.type} value={sup.type}>
+                        {sup.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Label Keterangan</label>
+                  <input
+                    type="text"
+                    value={selectedSupport.label || ''}
+                    placeholder="Kosongkan jika tanpa teks"
+                    onChange={(e) =>
+                      onUpdateFloor(
+                        (prev) => ({
+                          ...prev,
+                          supportElements: (prev.supportElements || []).map((s) =>
+                            s.id === selectedSupport.id ? { ...s, label: e.target.value } : s
+                          ),
+                        }),
+                        false
+                      )
+                    }
+                    className="w-full px-2.5 py-1.5 text-sm border border-slate-200 rounded-md"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-xs text-slate-600">
+                    <span>Rotasi Simbol</span>
+                    <span className="font-mono tabular-nums">{selectedSupport.rotation || 0}°</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {[0, 90, 180, 270].map((deg) => (
+                      <button
+                        key={deg}
+                        type="button"
+                        onClick={() =>
+                          onUpdateFloor(
+                            (prev) => ({
+                              ...prev,
+                              supportElements: (prev.supportElements || []).map((s) =>
+                                s.id === selectedSupport.id ? { ...s, rotation: deg } : s
+                              ),
+                            }),
+                            true
+                          )
+                        }
+                        className={`py-1 text-[11px] font-mono rounded border transition-colors ${
+                          (selectedSupport.rotation || 0) === deg
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {deg}°
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs text-slate-600 mb-1">Lebar (m)</label>
+                    <input
+                      type="number"
+                      step="0.2"
+                      min="0.3"
+                      value={selectedSupport.width}
+                      onChange={(e) =>
+                        onUpdateFloor(
+                          (prev) => ({
+                            ...prev,
+                            supportElements: (prev.supportElements || []).map((s) =>
+                              s.id === selectedSupport.id
+                                ? { ...s, width: Math.max(0.3, Number(e.target.value) || 1) }
+                                : s
+                            ),
+                          }),
+                          true
+                        )
+                      }
+                      className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-200 rounded-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-600 mb-1">Tinggi / Tebal (m)</label>
+                    <input
+                      type="number"
+                      step="0.2"
+                      min="0.2"
+                      value={selectedSupport.height}
+                      onChange={(e) =>
+                        onUpdateFloor(
+                          (prev) => ({
+                            ...prev,
+                            supportElements: (prev.supportElements || []).map((s) =>
+                              s.id === selectedSupport.id
+                                ? { ...s, height: Math.max(0.2, Number(e.target.value) || 1) }
+                                : s
+                            ),
+                          }),
+                          true
+                        )
+                      }
+                      className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-200 rounded-md"
+                    />
+                  </div>
                 </div>
               </div>
             )}

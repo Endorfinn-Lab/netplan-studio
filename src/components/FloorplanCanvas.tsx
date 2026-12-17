@@ -10,12 +10,15 @@ import type {
   NetworkNode,
   RoomElement,
   SelectedItemRef,
+  SupportElement,
+  SupportSymbolType,
   TextLabel,
   WallElement,
   WallMaterial,
   WifiBand,
 } from '../types/floorplan';
-import { WALL_MATERIALS } from '../types/floorplan';
+import { SUPPORT_CATALOG, WALL_MATERIALS } from '../types/floorplan';
+import { SupportSymbolSvg } from './SupportSymbolSvg';
 import {
   calculateCableLengthMeters,
   computeEffectiveApRadiusMeters,
@@ -32,6 +35,7 @@ interface FloorplanCanvasProps {
   floor: FloorPlan;
   activeTool: EditorTool;
   activeWallMaterial: WallMaterial;
+  activeSupportType: SupportSymbolType;
   activeRuijieModelId: string;
   wifiBand: WifiBand;
   selectedItem: SelectedItemRef | null;
@@ -94,6 +98,7 @@ type DragState =
     }
   | { kind: 'move_dim_pt'; id: string; endpoint: 1 | 2 }
   | { kind: 'move_text'; id: string; startMx: number; startMy: number; origX: number; origY: number }
+  | { kind: 'move_support'; id: string; startMx: number; startMy: number; origX: number; origY: number }
   | { kind: 'draw_wall'; x1: number; y1: number; x2: number; y2: number }
   | { kind: 'draw_room'; x1: number; y1: number; x2: number; y2: number }
   | { kind: 'draw_dim'; x1: number; y1: number; x2: number; y2: number }
@@ -105,6 +110,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
   floor,
   activeTool,
   activeWallMaterial,
+  activeSupportType,
   activeRuijieModelId,
   wifiBand,
   selectedItem,
@@ -131,6 +137,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
   const [pan, setPan] = useState({ x: 48, y: 36 });
   const [spacePressed, setSpacePressed] = useState(false);
   const [hoverMeters, setHoverMeters] = useState<{ x: number; y: number } | null>(null);
+  const [hoveredItem, setHoveredItem] = useState<SelectedItemRef | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [cableStartNodeId, setCableStartNodeId] = useState<string | null>(null);
   const [calibrationDraft, setCalibrationDraft] = useState<{
@@ -444,6 +451,23 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
           }),
           false
         );
+        return;
+      }
+
+      if (dragState.kind === 'move_support') {
+        const dx = raw.x - dragState.startMx;
+        const dy = raw.y - dragState.startMy;
+        const sx2 = snapValue(dragState.origX + dx, floor.gridSizeMeters, snapEnabled);
+        const sy2 = snapValue(dragState.origY + dy, floor.gridSizeMeters, snapEnabled);
+        onUpdateFloor(
+          (prev) => ({
+            ...prev,
+            supportElements: (prev.supportElements || []).map((s) =>
+              s.id === dragState.id ? { ...s, x: sx2, y: sy2 } : s
+            ),
+          }),
+          false
+        );
       }
     },
     [clientToMeters, dragState, floor.gridSizeMeters, onUpdateFloor, orthoEnabled, snapEnabled]
@@ -519,6 +543,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
         dragState.kind === 'move_dim' ||
         dragState.kind === 'move_dim_pt' ||
         dragState.kind === 'move_text' ||
+        dragState.kind === 'move_support' ||
         dragState.kind === 'pan_underlay') &&
       preDragFloorRef.current
     ) {
@@ -599,6 +624,29 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
       return;
     }
 
+    if (activeTool === 'support') {
+      const spec = SUPPORT_CATALOG[activeSupportType] || SUPPORT_CATALOG.door;
+      const newSupport: SupportElement = {
+        id: `sup-${Date.now()}`,
+        type: spec.type,
+        x: sx,
+        y: sy,
+        width: spec.defaultWidth,
+        height: spec.defaultHeight,
+        rotation: 0,
+        label: spec.defaultLabel,
+      };
+      onUpdateFloor(
+        (prev) => ({
+          ...prev,
+          supportElements: [...(prev.supportElements || []), newSupport],
+        }),
+        true
+      );
+      onSelectItem({ kind: 'support', id: newSupport.id });
+      return;
+    }
+
     if (
       activeTool === 'ap810' ||
       activeTool === 'rap2260' ||
@@ -613,7 +661,11 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
         modelIdToPlace = 'RG-RAP2260';
       } else if (activeTool === 'switch' && selectedModel.category !== 'switch') {
         modelIdToPlace = 'RG-ES226GC-P';
-      } else if (activeTool === 'server' && selectedModel.category !== 'gateway') {
+      } else if (
+        activeTool === 'server' &&
+        selectedModel.category !== 'gateway' &&
+        selectedModel.category !== 'firewall'
+      ) {
         modelIdToPlace = 'RG-EG3230';
       }
 
@@ -735,15 +787,17 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
   };
 
   const cursorClass =
-    spacePressed || dragState?.kind === 'pan'
-      ? 'cursor-grabbing'
+    spacePressed || dragState?.kind === 'pan' || dragState?.kind?.startsWith('move_')
+      ? 'cursor-cad-grabbing'
       : activeTool === 'pan_underlay'
-        ? 'cursor-move'
+        ? 'cursor-cad-grab'
         : activeTool === 'erase'
-          ? 'cursor-not-allowed'
+          ? 'cursor-cad-erase'
           : activeTool === 'select'
-            ? 'cursor-default'
-            : 'cursor-crosshair';
+            ? hoveredItem
+              ? 'cursor-cad-grab'
+              : 'cursor-cad-select'
+            : 'cursor-cad-crosshair';
 
   const boardW = floor.widthMeters * pxPerMeter;
   const boardH = floor.heightMeters * pxPerMeter;
@@ -771,6 +825,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
       <svg
         className={`w-full h-full ${cursorClass}`}
         onPointerDown={handleBackgroundPointerDown}
+        onPointerLeave={() => setHoveredItem(null)}
         onPointerMove={(e) => {
           if (!dragState) {
             const raw = clientToMeters(e.clientX, e.clientY);
@@ -972,6 +1027,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
           {/* Walls by Material */}
           {floor.walls.map((wall) => {
             const isSelected = selectedItem?.kind === 'wall' && selectedItem.id === wall.id;
+            const isHovered = hoveredItem?.kind === 'wall' && hoveredItem.id === wall.id;
             const mat = getWallMaterialSpec(wall);
             const sw = Math.max(2.5, wall.thickness * pxPerMeter);
             return (
@@ -982,9 +1038,23 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                   x2={wall.x2 * pxPerMeter}
                   y2={wall.y2 * pxPerMeter}
                   stroke="transparent"
-                  strokeWidth={Math.max(12, sw + 8)}
+                  strokeWidth={Math.max(14, sw + 10)}
                   strokeLinecap="round"
-                  className={activeTool === 'select' ? 'cursor-move' : undefined}
+                  className={
+                    activeTool === 'select'
+                      ? 'cursor-cad-grab'
+                      : activeTool === 'erase'
+                        ? 'cursor-cad-erase'
+                        : undefined
+                  }
+                  onPointerEnter={() => {
+                    if (activeTool === 'select' || activeTool === 'erase') {
+                      setHoveredItem({ kind: 'wall', id: wall.id });
+                    }
+                  }}
+                  onPointerLeave={() => {
+                    setHoveredItem((h) => (h?.id === wall.id ? null : h));
+                  }}
                   onPointerDown={(e) => {
                     if (activeTool !== 'select' && activeTool !== 'erase') return;
                     e.stopPropagation();
@@ -1011,16 +1081,93 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                     });
                   }}
                 />
+                {(isSelected || isHovered) && (
+                  <line
+                    x1={wall.x1 * pxPerMeter}
+                    y1={wall.y1 * pxPerMeter}
+                    x2={wall.x2 * pxPerMeter}
+                    y2={wall.y2 * pxPerMeter}
+                    stroke={
+                      activeTool === 'erase' && isHovered
+                        ? 'rgba(220,38,38,0.35)'
+                        : 'rgba(37,99,235,0.28)'
+                    }
+                    strokeWidth={sw + 6}
+                    strokeLinecap="round"
+                    style={{ pointerEvents: 'none' }}
+                  />
+                )}
                 <line
                   x1={wall.x1 * pxPerMeter}
                   y1={wall.y1 * pxPerMeter}
                   x2={wall.x2 * pxPerMeter}
                   y2={wall.y2 * pxPerMeter}
-                  stroke={isSelected ? '#2563EB' : mat.strokeColor}
+                  stroke={isSelected ? '#2563EB' : isHovered ? '#1D4ED8' : mat.strokeColor}
                   strokeWidth={sw}
                   strokeDasharray={mat.dashArray}
                   strokeLinecap="round"
                   style={{ pointerEvents: 'none' }}
+                />
+              </g>
+            );
+          })}
+
+          {/* Architectural & Infrastructure Support Elements */}
+          {(floor.supportElements || []).map((sup) => {
+            const isSelected = selectedItem?.kind === 'support' && selectedItem.id === sup.id;
+            const isHovered = hoveredItem?.kind === 'support' && hoveredItem.id === sup.id;
+            return (
+              <g
+                key={sup.id}
+                className={
+                  activeTool === 'select'
+                    ? 'cursor-cad-grab'
+                    : activeTool === 'erase'
+                      ? 'cursor-cad-erase'
+                      : undefined
+                }
+                onPointerEnter={() => {
+                  if (activeTool === 'select' || activeTool === 'erase') {
+                    setHoveredItem({ kind: 'support', id: sup.id });
+                  }
+                }}
+                onPointerLeave={() => {
+                  setHoveredItem((h) => (h?.id === sup.id ? null : h));
+                }}
+                onPointerDown={(e) => {
+                  if (activeTool !== 'select' && activeTool !== 'erase') return;
+                  e.stopPropagation();
+                  if (activeTool === 'erase') {
+                    onUpdateFloor(
+                      (prev) => ({
+                        ...prev,
+                        supportElements: (prev.supportElements || []).filter(
+                          (s) => s.id !== sup.id
+                        ),
+                      }),
+                      true
+                    );
+                    if (isSelected) onSelectItem(null);
+                    return;
+                  }
+                  onSelectItem({ kind: 'support', id: sup.id });
+                  const raw = clientToMeters(e.clientX, e.clientY);
+                  preDragFloorRef.current = floor;
+                  setDragState({
+                    kind: 'move_support',
+                    id: sup.id,
+                    startMx: raw.x,
+                    startMy: raw.y,
+                    origX: sup.x,
+                    origY: sup.y,
+                  });
+                }}
+              >
+                <SupportSymbolSvg
+                  item={sup}
+                  pxPerMeter={pxPerMeter}
+                  isSelected={isSelected}
+                  isHovered={isHovered}
                 />
               </g>
             );
@@ -1153,7 +1300,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                   stroke={isSelected ? '#2563EB' : '#0F172A'}
                   strokeWidth={3.2}
                   strokeLinecap="round"
-                  className={activeTool === 'select' ? 'cursor-move' : undefined}
+                  className={activeTool === 'select' ? 'cursor-cad-grab' : undefined}
                 />
                 <rect x={mx - 18} y={my - 9} width={36} height={18} rx={3} fill="#FFFFFF" />
                 <text
@@ -1210,7 +1357,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                   fontSize={12 * (lbl.fontSize || 1)}
                   fontWeight={500}
                   fill={isSelected ? '#2563EB' : '#334155'}
-                  className={activeTool === 'select' ? 'cursor-move' : undefined}
+                  className={activeTool === 'select' ? 'cursor-cad-grab' : undefined}
                 >
                   {lbl.text}
                 </text>
@@ -1232,10 +1379,12 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                 onPointerDown={(e) => handleNodePointerDown(e, node)}
                 className={
                   activeTool === 'cable'
-                    ? 'cursor-crosshair'
+                    ? 'cursor-cad-crosshair'
                     : activeTool === 'select'
-                      ? 'cursor-move'
-                      : undefined
+                      ? 'cursor-cad-grab'
+                      : activeTool === 'erase'
+                        ? 'cursor-cad-erase'
+                        : undefined
                 }
               >
                 {(isSelected || isCableSource) && (
@@ -1297,7 +1446,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                 fill="#FFFFFF"
                 stroke="#2563EB"
                 strokeWidth={2}
-                className="cursor-pointer"
+                className="cursor-cad-grab"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   preDragFloorRef.current = floor;
@@ -1311,7 +1460,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                 fill="#FFFFFF"
                 stroke="#2563EB"
                 strokeWidth={2}
-                className="cursor-pointer"
+                className="cursor-cad-grab"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   preDragFloorRef.current = floor;
@@ -1330,7 +1479,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                 fill="#FFFFFF"
                 stroke="#2563EB"
                 strokeWidth={2}
-                className="cursor-pointer"
+                className="cursor-cad-grab"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   preDragFloorRef.current = floor;
@@ -1344,7 +1493,7 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
                 fill="#FFFFFF"
                 stroke="#2563EB"
                 strokeWidth={2}
-                className="cursor-pointer"
+                className="cursor-cad-grab"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   preDragFloorRef.current = floor;
@@ -1494,7 +1643,10 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
       </svg>
 
       {/* Active tool prompt banner */}
-      {(activeTool === 'cable' || activeTool === 'calibrate' || activeTool === 'pan_underlay') && (
+      {(activeTool === 'cable' ||
+        activeTool === 'calibrate' ||
+        activeTool === 'pan_underlay' ||
+        activeTool === 'support') && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs px-3.5 py-1.5 rounded-md shadow-sm flex items-center gap-3">
           {activeTool === 'cable' && (
             <span>
@@ -1508,6 +1660,11 @@ export const FloorplanCanvas: React.FC<FloorplanCanvasProps> = ({
           )}
           {activeTool === 'pan_underlay' && (
             <span>Seret gambar sketsa kasar agar sejajar dengan grid kanvas</span>
+          )}
+          {activeTool === 'support' && (
+            <span>
+              Klik area kanvas untuk menempatkan {SUPPORT_CATALOG[activeSupportType].label}
+            </span>
           )}
           <button
             type="button"

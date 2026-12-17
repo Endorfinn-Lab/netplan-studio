@@ -30,6 +30,7 @@ interface ExtractedSketchResponse {
     x2: number;
     y2: number;
     thickness?: number;
+    material?: string;
   }>;
   rooms: Array<{
     x: number;
@@ -38,6 +39,15 @@ interface ExtractedSketchResponse {
     height: number;
     label: string;
     category: string;
+  }>;
+  supportElements?: Array<{
+    type: string;
+    x: number;
+    y: number;
+    width?: number;
+    height?: number;
+    rotation?: number;
+    label?: string;
   }>;
   nodes: Array<{
     type: "AP810" | "RAP2260" | "Switch" | "Server";
@@ -67,7 +77,7 @@ const FLOORPLAN_SCHEMA = {
     },
     walls: {
       type: "array",
-      description: "Main structural wall line segments in meters inside a 42m x 54m canvas",
+      description: "Main structural wall line segments in meters inside the canvas",
       items: {
         type: "object",
         properties: {
@@ -76,6 +86,10 @@ const FLOORPLAN_SCHEMA = {
           x2: { type: "number" },
           y2: { type: "number" },
           thickness: { type: "number" },
+          material: {
+            type: "string",
+            enum: ["brick", "concrete", "drywall", "glass", "wood", "metal"],
+          },
         },
         required: ["x1", "y1", "x2", "y2"],
       },
@@ -107,6 +121,27 @@ const FLOORPLAN_SCHEMA = {
           },
         },
         required: ["x", "y", "width", "height", "label", "category"],
+      },
+    },
+    supportElements: {
+      type: "array",
+      description:
+        "Detected architectural & infrastructure symbols (doors, windows, stairs, lift cabins, server racks, CCTV, power outlets, reception desks)",
+      items: {
+        type: "object",
+        properties: {
+          type: {
+            type: "string",
+            enum: ["door", "window", "stairs", "lift", "rack", "cctv", "power", "desk"],
+          },
+          x: { type: "number" },
+          y: { type: "number" },
+          width: { type: "number" },
+          height: { type: "number" },
+          rotation: { type: "number" },
+          label: { type: "string" },
+        },
+        required: ["type", "x", "y"],
       },
     },
     nodes: {
@@ -142,7 +177,7 @@ const FLOORPLAN_SCHEMA = {
       },
     },
   },
-  required: ["walls", "rooms", "nodes", "dimensions"],
+  required: ["walls", "rooms", "supportElements", "nodes", "dimensions"],
 };
 
 async function startServer() {
@@ -165,6 +200,7 @@ async function startServer() {
         assetUrl?: string;
         rotationDegrees?: number;
         targetFloorHint?: string;
+        regionFocus?: "full" | "top" | "bottom";
         canvasWidthMeters?: number;
         canvasHeightMeters?: number;
       };
@@ -173,6 +209,8 @@ async function startServer() {
       const heightM = Number(body.canvasHeightMeters) || 54;
       const rotation = Number(body.rotationDegrees) || 0;
       const hint = typeof body.targetFloorHint === "string" ? body.targetFloorHint : "";
+      const regionFocus =
+        body.regionFocus === "top" || body.regionFocus === "bottom" ? body.regionFocus : "full";
 
       let base64Data = "";
       let mimeType = "image/png";
@@ -200,13 +238,19 @@ async function startServer() {
         return;
       }
 
+      const regionNote =
+        regionFocus === "top"
+          ? "KERTAS BERISI 2 LANTAI: HANYA ekstrak denah yang berada di BAGIAN ATAS gambar setelah rotasi, abaikan denah bagian bawah."
+          : regionFocus === "bottom"
+            ? "KERTAS BERISI 2 LANTAI: HANYA ekstrak denah yang berada di BAGIAN BAWAH gambar setelah rotasi, abaikan denah bagian atas."
+            : `Jika sketsa berisi lebih dari satu lantai, fokus pada bagian yang sesuai petunjuk: "${hint || "lantai utama"}".`;
+
       const prompt = [
-        `Analisis gambar sketsa / denah bangunan ini untuk aplikasi network project planning.`,
-        `Jika sketsa berisi lebih dari satu lantai dalam satu kertas, fokus pada bagian yang paling relevan dengan petunjuk: "${hint || "lantai utama"}".`,
-        `Perhatikan orientasi: pengguna melihat gambar ini dengan rotasi ${rotation} derajat.`,
-        `Petakan seluruh struktur dinding, ruangan, perangkat jaringan (titik merah/biru atau titik pena untuk AP810, RAP2260, Switch/Panel, Server), dan garis ukuran (misalnya 20m, 10m, 5m) ke koordinat meter pada kanvas berukuran lebar ${widthM}m dan tinggi ${heightM}m (sisakan margin ~3m di sekelilingnya).`,
-        `Pastikan koordinat dinding rapi dan sejajar (orthogonal), dengan tebal dinding 0.25 - 0.32 m.`,
-        `Gunakan kategori ruangan yang paling sesuai (kamar, aula, office, server, resepsionis, lift, utility, corridor, custom).`,
+        `Analisis foto/sketsa denah bangunan ini untuk aplikasi network project planning.`,
+        regionNote,
+        `Orientasi penglihatan pengguna adalah rotasi ${rotation} derajat (jika -90 atau 90 derajat, pastikan koordinat hasil sudah tegak sesuai orientasi baca normal).`,
+        `Petakan struktur dinding (sertakan material: concrete untuk core lift/beton, drywall untuk sekat kamar tipis, glass untuk kaca resepsionis, brick untuk dinding utama), ruangan, elemen pendukung (door untuk pintu masuk, window untuk jendela, stairs untuk tangga, lift untuk kabin lift bertanda X, rack untuk panel/rak server, desk untuk meja resepsionis), titik perangkat jaringan (AP810, RAP2260, Switch/Panel, Server), dan garis ukuran (20m, 10m, 5m) ke koordinat meter pada kanvas lebar ${widthM}m dan tinggi ${heightM}m dengan margin ~3m.`,
+        `Pastikan dinding orthogonal (tegak lurus 90°) dan simetris sesuai proporsi sketsa.`,
       ].join(" ");
 
       const interaction = await ai.interactions.create({

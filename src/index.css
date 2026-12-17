@@ -25,3 +25,24 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* High-contrast dark SVG cursors so pointer never blends into white canvas/walls */
+.cursor-cad-select {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4 3l14 10-6.2 1.2L8.8 21 4 3z' fill='%230F172A' stroke='%23FFFFFF' stroke-width='1.8' stroke-linejoin='round'/%3E%3C/svg%3E") 4 3, default;
+}
+
+.cursor-cad-grab {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M12 2l3 3.5h-2V10h4.5V8L21 11l-3.5 3v-2H13v4.5h2L12 20l-3-3.5h2V12H6.5v2L3 11l3.5-3v2H11V5.5H9L12 2z' fill='%230F172A' stroke='%23FFFFFF' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E") 12 11, move;
+}
+
+.cursor-cad-grabbing {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='6' fill='%230F172A' stroke='%23FFFFFF' stroke-width='2'/%3E%3Ccircle cx='12' cy='12' r='2' fill='%23FFFFFF'/%3E%3C/svg%3E") 12 12, grabbing;
+}
+
+.cursor-cad-crosshair {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M12 3v18M3 12h18' stroke='%23FFFFFF' stroke-width='3.5' stroke-linecap='round'/%3E%3Cpath d='M12 3v18M3 12h18' stroke='%230F172A' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='12' r='2' fill='%232563EB'/%3E%3C/svg%3E") 12 12, crosshair;
+}
+
+.cursor-cad-erase {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='%23FFFFFF' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='%23DC2626' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") 12 12, not-allowed;
+}

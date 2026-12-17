@@ -57,7 +57,7 @@ export const SimulationPanel: React.FC<SimulationPanelProps> = ({
   const switchAudits = useMemo(() => {
     const switches = floor.nodes.filter((n) => {
       const m = getRuijieModel(n.modelId);
-      return m.category === 'switch' || m.category === 'gateway';
+      return m.category === 'switch' || m.category === 'gateway' || m.category === 'firewall';
     });
 
     return switches.map((sw) => {

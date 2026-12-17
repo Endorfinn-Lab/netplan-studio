@@ -132,7 +132,7 @@ export function estimateSignalAtPoint(
   let bestRssi = -95;
   for (const ap of nodes) {
     const model = getRuijieModel(ap.modelId);
-    if (model.category !== 'ap' && ap.type !== 'AP810' && ap.type !== 'RAP2260') {
+    if (model.category !== 'ap') {
       continue;
     }
 
@@ -241,6 +241,7 @@ export function buildCleanFloorplanSvg(
   options: {
     includeCables: boolean;
     includeCoverage: boolean;
+    includeHeatmap?: boolean;
     includeGrid: boolean;
     band?: WifiBand;
   }
@@ -248,7 +249,7 @@ export function buildCleanFloorplanSvg(
   const pxPerMeter = 22;
   const padPx = 40;
   const widthPx = floor.widthMeters * pxPerMeter + padPx * 2;
-  const heightPx = floor.heightMeters * pxPerMeter + padPx * 2 + 52;
+  const heightPx = floor.heightMeters * pxPerMeter + padPx * 2 + (options.includeHeatmap ? 74 : 52);
   const band = options.band || '5GHz';
 
   const toX = (m: number) => padPx + m * pxPerMeter;
@@ -306,6 +307,34 @@ export function buildCleanFloorplanSvg(
         )}</text>`
       );
     }
+  }
+
+  // RSSI Signal Heatmap (3D slant + wall attenuation)
+  if (options.includeHeatmap) {
+    const bounds = getBuildingBounds(floor);
+    const step = 1.0;
+    const cellW = step * pxPerMeter + 0.4;
+    const cellH = step * pxPerMeter + 0.4;
+    parts.push(`<g>`);
+    for (let y = bounds.minY; y < bounds.maxY; y += step) {
+      for (let x = bounds.minX; x < bounds.maxX; x += step) {
+        const rssi = estimateSignalAtPoint(
+          x + step / 2,
+          y + step / 2,
+          floor.nodes,
+          floor.walls,
+          band
+        );
+        let color = 'rgba(220,38,38,0.18)';
+        if (rssi >= -58) color = 'rgba(22,163,74,0.30)';
+        else if (rssi >= -68) color = 'rgba(132,204,22,0.25)';
+        else if (rssi >= -76) color = 'rgba(245,158,11,0.22)';
+        parts.push(
+          `<rect x="${toX(x)}" y="${toY(y)}" width="${cellW}" height="${cellH}" fill="${color}" />`
+        );
+      }
+    }
+    parts.push(`</g>`);
   }
 
   // Coverage rings
@@ -383,6 +412,46 @@ export function buildCleanFloorplanSvg(
     );
   }
 
+  // Architectural & Infrastructure Support Elements
+  for (const sup of floor.supportElements || []) {
+    const cx = toX(sup.x);
+    const cy = toY(sup.y);
+    const w = Math.max(8, sup.width * pxPerMeter);
+    const h = Math.max(6, sup.height * pxPerMeter);
+    const hw = w / 2;
+    const hh = h / 2;
+    parts.push(`<g transform="translate(${cx}, ${cy}) rotate(${sup.rotation || 0})">`);
+    if (sup.type === 'door') {
+      parts.push(`<line x1="${-hw}" y1="${hh}" x2="${-hw}" y2="${-hh}" stroke="#0F172A" stroke-width="2.4" stroke-linecap="round" />`);
+      parts.push(`<path d="M ${-hw} ${-hh} A ${w} ${h} 0 0 1 ${hw} ${hh}" fill="none" stroke="#0F172A" stroke-width="1.2" stroke-dasharray="3 2" />`);
+    } else if (sup.type === 'window') {
+      parts.push(`<rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" fill="#E0F2FE" stroke="#0F172A" stroke-width="1.5" />`);
+      parts.push(`<line x1="${-hw}" y1="0" x2="${hw}" y2="0" stroke="#0284C7" stroke-width="1.3" />`);
+    } else if (sup.type === 'stairs') {
+      parts.push(`<rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.5" />`);
+      for (let idx = 0; idx < 7; idx++) {
+        const ty = -hh + ((idx + 1) * h) / 8;
+        parts.push(`<line x1="${-hw}" y1="${ty}" x2="${hw}" y2="${ty}" stroke="#64748B" stroke-width="1.1" />`);
+      }
+    } else if (sup.type === 'lift') {
+      parts.push(`<rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" fill="#F1F5F9" stroke="#0F172A" stroke-width="1.5" />`);
+      parts.push(`<line x1="${-hw}" y1="${-hh}" x2="${hw}" y2="${hh}" stroke="#64748B" stroke-width="1.1" />`);
+      parts.push(`<line x1="${hw}" y1="${-hh}" x2="${-hw}" y2="${hh}" stroke="#64748B" stroke-width="1.1" />`);
+    } else if (sup.type === 'rack') {
+      parts.push(`<rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="2" fill="#1E293B" stroke="#0F172A" stroke-width="1.4" />`);
+    } else if (sup.type === 'cctv') {
+      parts.push(`<circle cx="0" cy="0" r="${Math.min(hw, hh) * 0.72}" fill="#FEF3C7" stroke="#D97706" stroke-width="1.5" />`);
+    } else if (sup.type === 'power') {
+      parts.push(`<rect x="${-hw * 0.75}" y="${-hh * 0.75}" width="${w * 0.75}" height="${h * 0.75}" rx="2" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.4" />`);
+    } else if (sup.type === 'desk') {
+      parts.push(`<rect x="${-hw}" y="${-hh}" width="${w}" height="${h}" rx="3" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.4" />`);
+    }
+    if (sup.label && sup.label.trim()) {
+      parts.push(`<text x="0" y="${hh + 11}" text-anchor="middle" font-family="DM Sans, Arial, sans-serif" font-size="10" font-weight="500" fill="#475569">${escapeXml(sup.label)}</text>`);
+    }
+    parts.push(`</g>`);
+  }
+
   // Labels
   for (const lbl of floor.labels) {
     parts.push(
@@ -409,19 +478,38 @@ export function buildCleanFloorplanSvg(
   }
 
   // Footer Legend
-  const ly = heightPx - 20;
+  const ly = options.includeHeatmap ? heightPx - 38 : heightPx - 20;
   parts.push(
     `<g font-family="DM Sans, Arial, sans-serif" font-size="11" fill="#475569">
       <circle cx="${padPx + 6}" cy="${ly - 4}" r="5" fill="#DC2626" />
       <text x="${padPx + 16}" y="${ly}">Indoor AP</text>
       <circle cx="${padPx + 86}" cy="${ly - 4}" r="5" fill="#EA580C" />
-      <text x="${padPx + 96}" y="${ly}">High-Density / Ceiling AP</text>
-      <circle cx="${padPx + 246}" cy="${ly - 4}" r="5" fill="#2563EB" />
-      <text x="${padPx + 256}" y="${ly}">PoE Switch</text>
-      <circle cx="${padPx + 336}" cy="${ly - 4}" r="5" fill="#0F172A" />
-      <text x="${padPx + 346}" y="${ly}">Gateway / Core</text>
+      <text x="${padPx + 96}" y="${ly}">Ceiling / Outdoor AP</text>
+      <circle cx="${padPx + 226}" cy="${ly - 4}" r="5" fill="#D97706" />
+      <text x="${padPx + 236}" y="${ly}">Bridge PtP</text>
+      <circle cx="${padPx + 312}" cy="${ly - 4}" r="5" fill="#2563EB" />
+      <text x="${padPx + 322}" y="${ly}">PoE Switch</text>
+      <circle cx="${padPx + 402}" cy="${ly - 4}" r="5" fill="#0F172A" />
+      <text x="${padPx + 412}" y="${ly}">Gateway / Firewall</text>
     </g>`
   );
+
+  if (options.includeHeatmap) {
+    const rly = heightPx - 16;
+    parts.push(
+      `<g font-family="DM Sans, Arial, sans-serif" font-size="10.5" fill="#475569">
+        <text x="${padPx}" y="${rly}" font-weight="600" fill="#0F172A">RSSI (${escapeXml(band)}):</text>
+        <rect x="${padPx + 82}" y="${rly - 9}" width="10" height="10" fill="rgba(22,163,74,0.45)" stroke="#16A34A" stroke-width="0.6" />
+        <text x="${padPx + 96}" y="${rly}">Kuat (≥ -58 dBm)</text>
+        <rect x="${padPx + 206}" y="${rly - 9}" width="10" height="10" fill="rgba(132,204,22,0.4)" stroke="#65A30D" stroke-width="0.6" />
+        <text x="${padPx + 220}" y="${rly}">Baik (-59..-68 dBm)</text>
+        <rect x="${padPx + 340}" y="${rly - 9}" width="10" height="10" fill="rgba(245,158,11,0.4)" stroke="#D97706" stroke-width="0.6" />
+        <text x="${padPx + 354}" y="${rly}">Lemah (-69..-76 dBm)</text>
+        <rect x="${padPx + 482}" y="${rly - 9}" width="10" height="10" fill="rgba(220,38,38,0.35)" stroke="#DC2626" stroke-width="0.6" />
+        <text x="${padPx + 496}" y="${rly}">Blank (&lt; -76 dBm)</text>
+      </g>`
+    );
+  }
 
   parts.push(`</svg>`);
   return parts.join('\n');
@@ -451,15 +539,17 @@ export async function exportSvgAsPng(filename: string, svgMarkup: string) {
     });
 
     const scale = 2;
+    const w = img.naturalWidth || img.width || 1004;
+    const h = img.naturalHeight || img.height || 1340;
     const canvas = document.createElement('canvas');
-    canvas.width = img.width * scale;
-    canvas.height = img.height * scale;
+    canvas.width = w * scale;
+    canvas.height = h * scale;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.scale(scale, scale);
-    ctx.drawImage(img, 0, 0);
+    ctx.drawImage(img, 0, 0, w, h);
 
     await new Promise<void>((resolve) => {
       canvas.toBlob((pngBlob) => {

@@ -23,17 +23,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 }) => {
   const [includeCables, setIncludeCables] = useState(true);
   const [includeCoverage, setIncludeCoverage] = useState(false);
+  const [includeHeatmap, setIncludeHeatmap] = useState(false);
   const [includeGrid, setIncludeGrid] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const jsonInputRef = useRef<HTMLInputElement>(null);
 
   const safeSlug = activeFloor.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
   const handleDownloadSvg = () => {
+    setExportError(null);
     const svg = buildCleanFloorplanSvg(activeFloor, {
       includeCables,
       includeCoverage,
+      includeHeatmap,
       includeGrid,
       band: wifiBand,
     });
@@ -41,15 +45,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const handleDownloadPng = async () => {
+    setExportError(null);
     setBusy(true);
     try {
       const svg = buildCleanFloorplanSvg(activeFloor, {
         includeCables,
         includeCoverage,
+        includeHeatmap,
         includeGrid,
         band: wifiBand,
       });
       await exportSvgAsPng(`${safeSlug}-denah.png`, svg);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Gagal mengekspor PNG.');
     } finally {
       setBusy(false);
     }
@@ -127,6 +135,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
+                  checked={includeHeatmap}
+                  onChange={(e) => setIncludeHeatmap(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                Sertakan peta panas sinyal RSSI ({wifiBand})
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
                   checked={includeGrid}
                   onChange={(e) => setIncludeGrid(e.target.checked)}
                   className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
@@ -154,6 +171,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 Unduh SVG Vektor
               </button>
             </div>
+
+            {exportError && <p className="text-xs text-red-600">{exportError}</p>}
           </div>
 
           <div className="pt-4 border-t border-slate-200 space-y-2.5">

@@ -19,11 +19,14 @@ function formatIdr(amount: number): string {
 
 export const BomOverview: React.FC<BomOverviewProps> = ({ project, onJumpToFloor }) => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [catalogCategory, setCatalogCategory] = useState<'all' | 'ap' | 'switch' | 'gateway'>('all');
+  const [catalogCategory, setCatalogCategory] = useState<
+    'all' | 'ap' | 'bridge' | 'switch' | 'gateway'
+  >('all');
 
   const floorSummaries = useMemo(() => {
     return project.floors.map((floor) => {
       let aps = 0;
+      let bridges = 0;
       let switches = 0;
       let gateways = 0;
       let hardwareCost = 0;
@@ -34,6 +37,9 @@ export const BomOverview: React.FC<BomOverviewProps> = ({ project, onJumpToFloor
         hardwareCost += model.estimatedPriceIdr;
         if (model.category === 'ap') {
           aps += 1;
+          poeDrawWatts += n.poeDrawWatts ?? model.poeDrawWatts;
+        } else if (model.category === 'bridge') {
+          bridges += 1;
           poeDrawWatts += n.poeDrawWatts ?? model.poeDrawWatts;
         } else if (model.category === 'switch') {
           switches += 1;
@@ -54,9 +60,10 @@ export const BomOverview: React.FC<BomOverviewProps> = ({ project, onJumpToFloor
         floorId: floor.id,
         floorName: floor.name,
         aps,
+        bridges,
         switches,
         gateways,
-        totalDevices: aps + switches + gateways,
+        totalDevices: aps + bridges + switches + gateways,
         poeDrawWatts: Number(poeDrawWatts.toFixed(1)),
         cat6Meters: Number(cat6Meters.toFixed(1)),
         fiberMeters: Number(fiberMeters.toFixed(1)),
@@ -96,6 +103,7 @@ export const BomOverview: React.FC<BomOverviewProps> = ({ project, onJumpToFloor
     return floorSummaries.reduce(
       (acc, cur) => ({
         aps: acc.aps + cur.aps,
+        bridges: acc.bridges + cur.bridges,
         switches: acc.switches + cur.switches,
         gateways: acc.gateways + cur.gateways,
         totalDevices: acc.totalDevices + cur.totalDevices,
@@ -106,6 +114,7 @@ export const BomOverview: React.FC<BomOverviewProps> = ({ project, onJumpToFloor
       }),
       {
         aps: 0,
+        bridges: 0,
         switches: 0,
         gateways: 0,
         totalDevices: 0,
@@ -149,9 +158,13 @@ export const BomOverview: React.FC<BomOverviewProps> = ({ project, onJumpToFloor
     Math.ceil(totals.cat6Meters / 305)
   );
 
-  const filteredCatalog = RUIJIE_MODELS.filter(
-    (m) => catalogCategory === 'all' || m.category === catalogCategory
-  );
+  const filteredCatalog = RUIJIE_MODELS.filter((m) => {
+    if (catalogCategory === 'all') return true;
+    if (catalogCategory === 'gateway') {
+      return m.category === 'gateway' || m.category === 'firewall';
+    }
+    return m.category === catalogCategory;
+  });
 
   return (
     <div className="flex-1 overflow-y-auto bg-slate-50 p-6 md:p-8">
@@ -179,21 +192,21 @@ export const BomOverview: React.FC<BomOverviewProps> = ({ project, onJumpToFloor
         {/* Summary Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white border border-slate-200 rounded-lg p-4">
-            <div className="text-xs text-slate-500">Total Access Point</div>
+            <div className="text-xs text-slate-500">Access Point &amp; Bridge</div>
             <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1">
-              {totals.aps} unit
+              {totals.aps + totals.bridges} unit
             </div>
             <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-              Total beban PoE: {totals.poeDrawWatts} W
+              {totals.aps} AP · {totals.bridges} Bridge · {totals.poeDrawWatts} W
             </div>
           </div>
           <div className="bg-white border border-slate-200 rounded-lg p-4">
-            <div className="text-xs text-slate-500">Switch &amp; Gateway</div>
+            <div className="text-xs text-slate-500">Switch, Gateway &amp; Firewall</div>
             <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1">
               {totals.switches + totals.gateways} unit
             </div>
             <div className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-              {totals.switches} Switch · {totals.gateways} Gateway
+              {totals.switches} Switch · {totals.gateways} Gateway/FW
             </div>
           </div>
           <div className="bg-white border border-slate-200 rounded-lg p-4">
@@ -348,13 +361,14 @@ export const BomOverview: React.FC<BomOverviewProps> = ({ project, onJumpToFloor
                 Daftar spesifikasi perangkat Ruijie yang tersedia di kanvas perencanaan
               </p>
             </div>
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0 overflow-x-auto">
               {(
                 [
                   { id: 'all', label: 'Semua' },
                   { id: 'ap', label: 'Access Point' },
-                  { id: 'switch', label: 'Switch PoE' },
-                  { id: 'gateway', label: 'Gateway' },
+                  { id: 'bridge', label: 'Bridge PtP' },
+                  { id: 'switch', label: 'Switch' },
+                  { id: 'gateway', label: 'Gateway & Firewall' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -398,13 +412,13 @@ export const BomOverview: React.FC<BomOverviewProps> = ({ project, onJumpToFloor
                       {m.uplinkSpec}
                     </td>
                     <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
-                      {m.category === 'ap' ? `${m.txPower5Dbm} dBm` : '-'}
+                      {m.txPower5Dbm > 0 ? `${m.txPower5Dbm} dBm` : '-'}
                     </td>
                     <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
-                      {m.category === 'ap' ? `${m.gain5Dbi} dBi` : '-'}
+                      {m.gain5Dbi > 0 ? `${m.gain5Dbi} dBi` : '-'}
                     </td>
                     <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                      {m.category === 'ap'
+                      {m.category === 'ap' || m.category === 'bridge'
                         ? `${m.defaultMountHeight}m · ${m.poeDrawWatts}W`
                         : `${m.ports}P · ${m.poeBudgetWatts}W`}
                     </td>

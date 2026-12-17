@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Cable,
   Copy,
+  DoorOpen,
   Eraser,
   Eye,
   EyeOff,
   FilePlus2,
   Image as ImageIcon,
+  Layers,
   Minus,
   MousePointer2,
   Network,
@@ -16,6 +18,7 @@ import {
   Router,
   Ruler,
   Server,
+  Sparkles,
   Square,
   Trash2,
   Type,
@@ -27,6 +30,8 @@ import { ExportModal } from './components/ExportModal';
 import { FloorplanCanvas } from './components/FloorplanCanvas';
 import { InspectorPanel } from './components/InspectorPanel';
 import { SimulationPanel } from './components/SimulationPanel';
+import { SketchAutomationModal } from './components/SketchAutomationModal';
+import { TemplateModal } from './components/TemplateModal';
 import {
   createDefaultProject,
   createSketchDemoFloor,
@@ -37,6 +42,7 @@ import type {
   FloorPlan,
   NetworkProject,
   SelectedItemRef,
+  SupportSymbolType,
   WallMaterial,
   WifiBand,
   WorkspaceTab,
@@ -69,6 +75,7 @@ const TOOL_BUTTONS: Array<{
   { id: 'select', label: 'Pilih', shortcut: 'V', icon: MousePointer2 },
   { id: 'wall', label: 'Dinding', shortcut: 'W', icon: Minus },
   { id: 'room', label: 'Ruang', shortcut: 'R', icon: Square },
+  { id: 'support', label: 'Elemen', icon: DoorOpen },
   { id: 'ap810', label: 'Indoor AP', icon: Wifi, accentDot: '#DC2626' },
   { id: 'rap2260', label: 'Ceiling AP', icon: Radio, accentDot: '#EA580C' },
   { id: 'switch', label: 'Switch PoE', icon: Network, accentDot: '#2563EB' },
@@ -87,6 +94,7 @@ export default function App() {
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('editor');
   const [activeTool, setActiveTool] = useState<EditorTool>('select');
   const [activeWallMaterial, setActiveWallMaterial] = useState<WallMaterial>('brick');
+  const [activeSupportType, setActiveSupportType] = useState<SupportSymbolType>('door');
   const [activeRuijieModelId, setActiveRuijieModelId] = useState<string>('RG-AP810-L');
   const [wifiBand, setWifiBand] = useState<WifiBand>('5GHz');
   const [selectedItem, setSelectedItem] = useState<SelectedItemRef | null>(null);
@@ -94,10 +102,12 @@ export default function App() {
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [orthoEnabled, setOrthoEnabled] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
-  const [showCables, setShowCables] = useState(true);
+  const [showCables, setShowCables] = useState(false);
   const [showCoverage, setShowCoverage] = useState(false);
   const [showHeatmap, setShowHeatmap] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showAutomationModal, setShowAutomationModal] = useState(false);
+  const [showTemplateModal, setShowTemplateModal] = useState(false);
 
   const activeFloor =
     project.floors.find((f) => f.id === project.activeFloorId) || project.floors[0];
@@ -180,6 +190,12 @@ export default function App() {
       if (selectedItem.kind === 'room') {
         return { ...prev, rooms: prev.rooms.filter((r) => r.id !== selectedItem.id) };
       }
+      if (selectedItem.kind === 'support') {
+        return {
+          ...prev,
+          supportElements: (prev.supportElements || []).filter((s) => s.id !== selectedItem.id),
+        };
+      }
       if (selectedItem.kind === 'node') {
         return {
           ...prev,
@@ -248,13 +264,6 @@ export default function App() {
 
   const handleSelectTab = (tab: WorkspaceTab) => {
     setWorkspaceTab(tab);
-    if (tab === 'simulation') {
-      setShowHeatmap(true);
-      setShowCoverage(true);
-      setShowCables(true);
-    } else if (tab === 'editor') {
-      setShowHeatmap(false);
-    }
   };
 
   const handleAddBlankFloor = () => {
@@ -268,6 +277,7 @@ export default function App() {
       gridSizeMeters: 0.5,
       walls: [],
       rooms: [],
+      supportElements: [],
       nodes: [],
       cables: [],
       dimensions: [],
@@ -318,6 +328,10 @@ export default function App() {
       levelOrder: project.floors.length + 1,
       walls: activeFloor.walls.map((w, i) => ({ ...w, id: `dup-w-${stamp}-${i}` })),
       rooms: activeFloor.rooms.map((r, i) => ({ ...r, id: `dup-r-${stamp}-${i}` })),
+      supportElements: (activeFloor.supportElements || []).map((s, i) => ({
+        ...s,
+        id: `dup-s-${stamp}-${i}`,
+      })),
       nodes: clonedNodes,
       cables: activeFloor.cables.map((c, i) => ({
         ...c,
@@ -461,11 +475,31 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleAddSketchDemoFloor}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md whitespace-nowrap shrink-0 font-medium"
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap shrink-0 font-medium"
                 title="Buka kanvas kosong dengan contoh sketsa kertas untuk latihan jiplak / AI"
               >
                 <FilePlus2 className="w-3.5 h-3.5" />
                 Jiplak Sketsa Contoh
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowTemplateModal(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap shrink-0 font-medium"
+                title="Gunakan contoh denah & sketsa sebagai template atau simpan lantai aktif"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                Template
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowAutomationModal(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md whitespace-nowrap shrink-0 font-medium"
+                title="Otomatis ubah foto sketsa kertas menjadi denah vektor & penempatan Ruijie"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Otomasi Sketsa Foto
               </button>
             </div>
 
@@ -588,6 +622,7 @@ export default function App() {
               floor={activeFloor}
               activeTool={activeTool}
               activeWallMaterial={activeWallMaterial}
+              activeSupportType={activeSupportType}
               activeRuijieModelId={activeRuijieModelId}
               wifiBand={wifiBand}
               selectedItem={selectedItem}
@@ -626,17 +661,67 @@ export default function App() {
                 activeTool={activeTool}
                 wifiBand={wifiBand}
                 activeWallMaterial={activeWallMaterial}
+                activeSupportType={activeSupportType}
                 activeRuijieModelId={activeRuijieModelId}
                 onChangeTool={setActiveTool}
                 onChangeWallMaterial={setActiveWallMaterial}
+                onChangeSupportType={setActiveSupportType}
                 onChangeRuijieModel={setActiveRuijieModelId}
                 onSelectItem={setSelectedItem}
                 onUpdateFloor={handleUpdateActiveFloor}
                 onDeleteSelected={handleDeleteSelected}
+                onOpenAutomationModal={() => setShowAutomationModal(true)}
               />
             )}
           </div>
         </div>
+      )}
+
+      {showAutomationModal && (
+        <SketchAutomationModal
+          activeFloor={activeFloor}
+          wifiBand={wifiBand}
+          onClose={() => setShowAutomationModal(false)}
+          onApplyToActiveFloor={(updater) => {
+            handleUpdateActiveFloor(updater, true);
+            setSelectedItem(null);
+          }}
+          onCreateNewFloor={(newFloor) => {
+            updateProjectWithHistory((prev) => ({
+              ...prev,
+              activeFloorId: newFloor.id,
+              floors: [...prev.floors, { ...newFloor, levelOrder: prev.floors.length + 1 }],
+            }));
+            setSelectedItem(null);
+            setWorkspaceTab('editor');
+          }}
+        />
+      )}
+
+      {showTemplateModal && (
+        <TemplateModal
+          activeFloor={activeFloor}
+          onClose={() => setShowTemplateModal(false)}
+          onAddFloor={(newFloor) => {
+            updateProjectWithHistory((prev) => ({
+              ...prev,
+              activeFloorId: newFloor.id,
+              floors: [...prev.floors, { ...newFloor, levelOrder: prev.floors.length + 1 }],
+            }));
+            setSelectedItem(null);
+            setWorkspaceTab('editor');
+          }}
+          onReplaceActiveFloor={(templateFloor) => {
+            handleUpdateActiveFloor(() => templateFloor, true);
+            setSelectedItem(null);
+            setWorkspaceTab('editor');
+          }}
+          onLoadProjectTemplate={(tplProject) => {
+            updateProjectWithHistory(() => tplProject, true);
+            setSelectedItem(null);
+            setWorkspaceTab('editor');
+          }}
+        />
       )}
 
       {showExportModal && (

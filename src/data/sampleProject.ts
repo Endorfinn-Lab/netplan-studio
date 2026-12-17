@@ -6,6 +6,7 @@ import type {
   NetworkNode,
   NetworkProject,
   RoomElement,
+  SupportElement,
   TextLabel,
   WallElement,
   WallMaterial,
@@ -103,7 +104,6 @@ export function createRuijieNode(
 
 function buildBaseWalls(prefix: string): WallElement[] {
   return [
-    // Outer structural brick walls
     makeWall(`${prefix}-w1`, 4, 4, 15, 4, 'brick'),
     makeWall(`${prefix}-w2`, 4, 4, 4, 50, 'brick'),
     makeWall(`${prefix}-w3`, 4, 50, 15, 50, 'brick'),
@@ -120,7 +120,6 @@ function buildBaseWalls(prefix: string): WallElement[] {
     makeWall(`${prefix}-w11`, 15, 30, 27, 30, 'brick'),
     makeWall(`${prefix}-w12`, 27, 30, 27, 50, 'brick'),
 
-    // Corridor room partitions (gypsum / drywall)
     makeWall(`${prefix}-w13`, 7.5, 4, 7.5, 24, 'drywall'),
     makeWall(`${prefix}-w14`, 11.5, 4, 11.5, 24, 'drywall'),
     makeWall(`${prefix}-w15`, 7.5, 30, 7.5, 50, 'drywall'),
@@ -130,7 +129,6 @@ function buildBaseWalls(prefix: string): WallElement[] {
     makeWall(`${prefix}-w19`, 30.5, 30, 30.5, 50, 'drywall'),
     makeWall(`${prefix}-w20`, 34.5, 30, 34.5, 50, 'drywall'),
 
-    // Lift & Panel concrete core
     makeWall(`${prefix}-w21`, 18, 30, 18, 33.5, 'concrete'),
     makeWall(`${prefix}-w22`, 20, 30, 20, 33.5, 'concrete'),
     makeWall(`${prefix}-w23`, 22, 30, 22, 33.5, 'concrete'),
@@ -144,6 +142,31 @@ function buildBaseDimensions(prefix: string): DimensionBar[] {
     { id: `${prefix}-dim-top`, x1: 4, y1: 2.2, x2: 15, y2: 2.2, label: '10m' },
     { id: `${prefix}-dim-span`, x1: 11, y1: 52.2, x2: 31, y2: 52.2, label: '20m' },
     { id: `${prefix}-dim-side`, x1: 2.2, y1: 4, x2: 2.2, y2: 24, label: '20m' },
+  ];
+}
+
+function buildBaseSupports(prefix: string): SupportElement[] {
+  return [
+    {
+      id: `${prefix}-sup-lift1`,
+      type: 'lift',
+      x: 19,
+      y: 31.75,
+      width: 1.6,
+      height: 2.2,
+      rotation: 0,
+      label: '',
+    },
+    {
+      id: `${prefix}-sup-lift2`,
+      type: 'lift',
+      x: 21,
+      y: 31.75,
+      width: 1.6,
+      height: 2.2,
+      rotation: 0,
+      label: '',
+    },
   ];
 }
 
@@ -207,7 +230,7 @@ function buildSwitchCables(prefix: string, switchId: string, nodeIds: string[]):
   }));
 }
 
-function createFloor1(): FloorPlan {
+export function createFloor1(): FloorPlan {
   const prefix = 'lt1';
   const baseWalls = buildBaseWalls(prefix);
   const extraWalls: WallElement[] = [
@@ -244,6 +267,30 @@ function createFloor1(): FloorPlan {
     { id: 'lt1-r16', x: 18, y: 30, width: 6, height: 3.5, label: 'Lift', category: 'lift' },
   ];
 
+  const supportElements: SupportElement[] = [
+    ...buildBaseSupports(prefix),
+    {
+      id: 'lt1-sup-door',
+      type: 'door',
+      x: 23.2,
+      y: 23.6,
+      width: 1.5,
+      height: 1.5,
+      rotation: 0,
+      label: 'Pintu Masuk',
+    },
+    {
+      id: 'lt1-sup-rack',
+      type: 'rack',
+      x: 13.2,
+      y: 19.2,
+      width: 1.4,
+      height: 1.2,
+      rotation: 0,
+      label: 'Rack MDF',
+    },
+  ];
+
   const nodes: NetworkNode[] = [
     createRuijieNode('lt1-ap1', 'RG-AP810-L', 9.5, 8.5, 'AP810'),
     createRuijieNode('lt1-ap2', 'RG-AP810-L', 9.5, 18.5, 'AP810'),
@@ -268,7 +315,7 @@ function createFloor1(): FloorPlan {
       'lt1-srv1',
       'RG-EG3230',
       13.25,
-      21,
+      21.5,
       'Core EG3230',
       'Main Gateway, Auth & Core Fiber Uplink'
     ),
@@ -298,9 +345,7 @@ function createFloor1(): FloorPlan {
     ]),
   ];
 
-  const labels: TextLabel[] = [
-    { id: 'lt1-txt-1', x: 23.2, y: 21.8, text: 'Pintu Masuk', fontSize: 0.9 },
-  ];
+  const labels: TextLabel[] = [];
 
   return {
     id: 'floor-1',
@@ -311,6 +356,7 @@ function createFloor1(): FloorPlan {
     gridSizeMeters: 0.5,
     walls: [...baseWalls, ...extraWalls],
     rooms,
+    supportElements,
     nodes,
     cables,
     dimensions: buildBaseDimensions(prefix),
@@ -329,7 +375,7 @@ function createFloor1(): FloorPlan {
   };
 }
 
-function createUpperFloor(level: 2 | 3 | 4): FloorPlan {
+export function createUpperFloor(level: 2 | 3 | 4): FloorPlan {
   const prefix = `lt${level}`;
   const includeSwitch = level === 3;
   const nodes = buildUpperFloorNodes(prefix, includeSwitch);
@@ -352,6 +398,7 @@ function createUpperFloor(level: 2 | 3 | 4): FloorPlan {
     gridSizeMeters: 0.5,
     walls: buildBaseWalls(prefix),
     rooms: buildUpperFloorRooms(prefix),
+    supportElements: buildBaseSupports(prefix),
     nodes,
     cables,
     dimensions: buildBaseDimensions(prefix),
@@ -370,23 +417,29 @@ function createUpperFloor(level: 2 | 3 | 4): FloorPlan {
   };
 }
 
-export function createSketchDemoFloor(): FloorPlan {
+export function createSketchDemoFloor(variant: 'lt12' | 'lt34' = 'lt12'): FloorPlan {
+  const isLt34 = variant === 'lt34';
   return {
     id: `floor-sketch-${Date.now()}`,
-    name: 'Kanvas Sketsa Kasar',
+    name: isLt34 ? 'Sketsa Kertas Lt 3 & 4' : 'Sketsa Kertas Lt 1 & 2',
     levelOrder: 5,
     widthMeters: 42,
     heightMeters: 54,
     gridSizeMeters: 0.5,
     walls: [],
     rooms: [],
+    supportElements: [],
     nodes: [],
     cables: [],
     dimensions: [],
     labels: [],
     underlay: {
-      imageUrl: '/assets/aistudio/image_be300107.png',
-      imageName: 'Sketsa Kasar Lantai 1 & 2 (Kertas)',
+      imageUrl: isLt34
+        ? '/assets/aistudio/image_62098c59.png'
+        : '/assets/aistudio/image_be300107.png',
+      imageName: isLt34
+        ? 'Sketsa Kasar Lantai 3 & 4 (Kertas)'
+        : 'Sketsa Kasar Lantai 1 & 2 (Kertas)',
       visible: true,
       opacity: 0.82,
       rotation: -90,
@@ -395,6 +448,42 @@ export function createSketchDemoFloor(): FloorPlan {
       offsetY: 2,
       highContrast: true,
     },
+  };
+}
+
+export function cloneFloorAsTemplate(
+  source: FloorPlan,
+  options?: { name?: string; levelOrder?: number; preserveId?: string }
+): FloorPlan {
+  const stamp = `${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const idMap = new Map<string, string>();
+  const clonedNodes = (source.nodes || []).map((n, i) => {
+    const nextId = `tpl-n-${stamp}-${i}`;
+    idMap.set(n.id, nextId);
+    return { ...n, id: nextId };
+  });
+
+  return {
+    ...source,
+    id: options?.preserveId || `floor-tpl-${stamp}`,
+    name: options?.name ?? source.name,
+    levelOrder: options?.levelOrder ?? source.levelOrder,
+    walls: (source.walls || []).map((w, i) => ({ ...w, id: `tpl-w-${stamp}-${i}` })),
+    rooms: (source.rooms || []).map((r, i) => ({ ...r, id: `tpl-r-${stamp}-${i}` })),
+    supportElements: (source.supportElements || []).map((s, i) => ({
+      ...s,
+      id: `tpl-s-${stamp}-${i}`,
+    })),
+    nodes: clonedNodes,
+    cables: (source.cables || []).map((c, i) => ({
+      ...c,
+      id: `tpl-c-${stamp}-${i}`,
+      fromNodeId: idMap.get(c.fromNodeId) || c.fromNodeId,
+      toNodeId: idMap.get(c.toNodeId) || c.toNodeId,
+    })),
+    dimensions: (source.dimensions || []).map((d, i) => ({ ...d, id: `tpl-d-${stamp}-${i}` })),
+    labels: (source.labels || []).map((l, i) => ({ ...l, id: `tpl-l-${stamp}-${i}` })),
+    underlay: { ...source.underlay },
   };
 }
 
@@ -414,15 +503,12 @@ export function createDefaultProject(): NetworkProject {
   };
 }
 
-/**
- * Safely upgrades any older saved project JSON or localStorage state to include
- * wall material types, Ruijie modelId, AP height, TX power, and antenna gain.
- */
 export function normalizeProject(proj: NetworkProject): NetworkProject {
   return {
     ...proj,
     floors: (proj.floors || []).map((floor) => ({
       ...floor,
+      supportElements: floor.supportElements || [],
       walls: (floor.walls || []).map((w) => {
         const material: WallMaterial =
           w.material && WALL_MATERIALS[w.material]
